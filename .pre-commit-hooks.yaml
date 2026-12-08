@@ -1,0 +1,23 @@
+- id: dexmond-secret-gate
+  name: Dexmond Secret Gate (Shield DLP v2)
+  description: Blocks leaked API keys, cloud credentials, private keys, and tokens using Dexmond Shield DLP v2 before commit.
+  entry: dexmond-pre-commit --gate secret
+  language: node
+  types: [text]
+  exclude: '(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$'
+
+- id: dexmond-sql-rls-gate
+  name: Dexmond SQL & Supabase RLS Gate (SQL-Alpha v2)
+  description: Blocks missing PostgreSQL/Supabase ENABLE/FORCE ROW LEVEL SECURITY, permissive USING (true) policies, and SQL injection patterns.
+  entry: dexmond-pre-commit --gate sql-rls
+  language: node
+  files: '\.sql$'
+  types: [text]
+
+- id: dexmond-mcp-audit
+  name: Dexmond MCP 2025-06-18 Tool-Poisoning Gate
+  description: Audits MCP tool JSON manifests for hidden prompt injections, credential exfiltration paths, secret inputSchema args, and missing MCP annotations.
+  entry: dexmond-pre-commit --gate mcp
+  language: node
+  files: '\.json$'
+  types: [text]

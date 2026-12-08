@@ -1,0 +1,35 @@
+{
+  "name": "@dexmond/pre-commit",
+  "version": "1.0.0",
+  "description": "Zero-dependency pre-commit security gates for secrets (DLP), Supabase/PostgreSQL RLS SQL policies, and MCP 2025-06-18 tool-poisoning manifests powered by Dexmond.",
+  "type": "module",
+  "bin": {
+    "dexmond-pre-commit": "./bin/dexmond-pre-commit.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node test/pre-commit.test.mjs"
+  },
+  "keywords": [
+    "pre-commit",
+    "security",
+    "dlp",
+    "secrets",
+    "supabase",
+    "rls",
+    "mcp",
+    "devsecops",
+    "dexmond"
+  ],
+  "license": "MIT",
+  "homepage": "https://dexmond.com/integrations.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dexmond-Technologies/dexmond-pre-commit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Dexmond-Technologies/dexmond-pre-commit/issues"
+  }
+}

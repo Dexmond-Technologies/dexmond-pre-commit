@@ -1,0 +1,27 @@
+name: Dexmond Pre-Commit CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Syntax check & unit tests
+        run: |
+          node --check bin/dexmond-pre-commit.mjs
+          npm test
+      - name: Verify live demo smoke test
+        run: DEXMOND_LIVE_TEST=1 npm test
