@@ -104,6 +104,57 @@ export function extractMcpTools(text) {
   return null;
 }
 
+export function scrubSecrets(text, secrets = []) {
+  let out = String(text == null ? '' : text);
+  for (const s of secrets) {
+    if (typeof s === 'string' && s.length >= 6) {
+      out = out.split(s).join('[REDACTED]');
+    }
+  }
+  return out.replace(/\b(?:dxk?_(?:live|test)_[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]');
+}
+
+export function hasSymlinkComponent(filePath, cwd = process.cwd()) {
+  if (!filePath || typeof filePath !== 'string' || /[\0\r\n]/.test(filePath)) return true;
+  if (!path.isAbsolute(filePath)) {
+    const normalized = path.normalize(filePath);
+    const segments = normalized.split(path.sep).filter((s) => s && s !== '.');
+    let cursor = cwd;
+    for (const seg of segments) {
+      if (seg === '..') return true;
+      cursor = path.join(cursor, seg);
+      try {
+        if (fs.lstatSync(cursor).isSymbolicLink()) return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  }
+  // For explicit absolute paths (e.g., pre-commit / test temp dirs), verify leaf & ancestors inside cwd
+  let st;
+  try {
+    st = fs.lstatSync(filePath);
+  } catch {
+    return true;
+  }
+  if (st.isSymbolicLink()) return true;
+  try {
+    const realCwd = fs.realpathSync(cwd);
+    const rel = path.relative(realCwd, filePath);
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+      let cursor = realCwd;
+      for (const seg of rel.split(path.sep).filter(Boolean)) {
+        cursor = path.join(cursor, seg);
+        if (fs.lstatSync(cursor).isSymbolicLink()) return true;
+      }
+    }
+  } catch {
+    // Ignore if cwd is inaccessible
+  }
+  return false;
+}
+
 export async function dexCall(service, operation, input, { apiBase, apiKey, demo }, fetchImpl = globalThis.fetch) {
   const safeBase = validateApiBase(apiBase);
   const useDemo = Boolean(demo);
@@ -117,6 +168,9 @@ export async function dexCall(service, operation, input, { apiBase, apiKey, demo
   if (useDemo) {
     body = { demo: `${service}.${operation}`, input };
   } else {
+    if (/[\r\n\0]/.test(String(apiKey || ''))) {
+      throw new Error('Control characters rejected in DEXMOND_API_KEY.');
+    }
     headers['X-API-Key'] = apiKey;
     headers['Idempotency-Key'] = 'pc-' + crypto.randomBytes(10).toString('hex');
     body = { service, operation, input };
@@ -124,6 +178,7 @@ export async function dexCall(service, operation, input, { apiBase, apiKey, demo
 
   const res = await fetchImpl(url, {
     method: 'POST',
+    redirect: 'error',
     headers,
     body: JSON.stringify(body),
     signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
@@ -136,7 +191,7 @@ export async function dexCall(service, operation, input, { apiBase, apiKey, demo
     throw new Error(`Non-JSON response from ${url} (HTTP ${res.status})`);
   }
   if (!res.ok || !data.ok) {
-    throw new Error(data.error || `Dexmond API error (HTTP ${res.status})`);
+    throw new Error(scrubSecrets(data.error || `Dexmond API error (HTTP ${res.status})`, [apiKey]));
   }
   return data;
 }
@@ -152,13 +207,14 @@ export async function runGate(opts, fetchImpl = globalThis.fetch) {
   let filesScanned = 0;
 
   for (const filePath of opts.files) {
+    // Never follow leaf or parent-directory symlinks (prevents exfiltration of files outside the repo)
+    if (hasSymlinkComponent(filePath)) continue;
     let st;
     try {
       st = fs.lstatSync(filePath);
     } catch {
       continue;
     }
-    // Never follow symlinks (prevents exfiltration of sensitive files outside the repo)
     if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > 65536) continue;
 
     const text = fs.readFileSync(filePath, 'utf8');
@@ -273,7 +329,7 @@ async function main() {
     }
     process.exit(result.ok ? 0 : 1);
   } catch (err) {
-    console.error(`Dexmond Pre-Commit error: ${err.message}`);
+    console.error(`Dexmond Pre-Commit error: ${scrubSecrets(err.message, [opts?.apiKey, process.env.DEXMOND_API_KEY])}`);
     process.exit(err.exitCode || 2);
   }
 }
