@@ -204,6 +204,23 @@ try {
     assert.equal(symRes.status, 0, 'Symlink should be skipped rather than followed');
     const symJson = JSON.parse(symRes.stdout);
     assert.equal(symJson.files_scanned, 0, 'Symlink must not be scanned');
+
+    // Parent-directory symlink escape check (relative path through symlinked dir inside cwd)
+    const { hasSymlinkComponent, scrubSecrets, dexCall } = await import('../bin/dexmond-pre-commit.mjs');
+    const linkDir = path.join(tmpDir, 'symdir');
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dx-outside-dir-'));
+    try {
+      fs.writeFileSync(path.join(outsideDir, 'secret.js'), 'const x = 1;\n');
+      fs.symlinkSync(outsideDir, linkDir);
+      assert.equal(hasSymlinkComponent(path.join('symdir', 'secret.js'), tmpDir), true, 'Must detect parent-directory symlink');
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+    assert.equal(scrubSecrets(`Err: ${SYNTHETIC_DEX_KEY}`, [SYNTHETIC_DEX_KEY]), 'Err: [REDACTED]');
+    await assert.rejects(
+      () => dexCall('shield', 'dlp_scan', { text: 'ok' }, { apiBase: mockBase, apiKey: 'bad\r\nkey', demo: false }),
+      /Control characters/,
+    );
   }
 
   // Optional live /api/demo.php verification when DEXMOND_LIVE_TEST=1
