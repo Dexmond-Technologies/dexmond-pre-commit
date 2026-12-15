@@ -13,7 +13,31 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_API_BASE = 'https://dexmond.com';
+const CLI_VERSION = '1.0.1';
+const USER_AGENT = `dexmond-pre-commit/${CLI_VERSION}`;
 const VALID_GATES = new Set(['secret', 'sql-rls', 'mcp', 'all']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export function validateApiBase(rawBase) {
+  const cleaned = String(rawBase || DEFAULT_API_BASE).trim().replace(/\/+$/, '');
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error(`Invalid --api-base URL: "${cleaned}"`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Refusing --api-base URL containing embedded credentials.');
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error('Refusing --api-base URL containing query string or fragment.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(host))) {
+    throw new Error(`Refusing non-HTTPS --api-base "${cleaned}" (only https:// or loopback http:// is allowed).`);
+  }
+  return cleaned;
+}
 
 export function parseArgs(argv) {
   const opts = {
@@ -52,6 +76,7 @@ export function parseArgs(argv) {
   if (!VALID_GATES.has(opts.gate)) {
     throw new Error(`Invalid --gate "${opts.gate}". Expected one of: secret, sql-rls, mcp, all`);
   }
+  opts.apiBase = validateApiBase(opts.apiBase);
   return opts;
 }
 
@@ -80,9 +105,13 @@ export function extractMcpTools(text) {
 }
 
 export async function dexCall(service, operation, input, { apiBase, apiKey, demo }, fetchImpl = globalThis.fetch) {
+  const safeBase = validateApiBase(apiBase);
   const useDemo = Boolean(demo);
-  const url = useDemo ? `${apiBase}/api/demo.php` : `${apiBase}/api/v1/commerce.php`;
-  const headers = { 'Content-Type': 'application/json' };
+  const url = useDemo ? `${safeBase}/api/demo.php` : `${safeBase}/api/v1/commerce.php`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'User-Agent': USER_AGENT,
+  };
   let body;
 
   if (useDemo) {
@@ -123,9 +152,14 @@ export async function runGate(opts, fetchImpl = globalThis.fetch) {
   let filesScanned = 0;
 
   for (const filePath of opts.files) {
-    if (!fs.existsSync(filePath)) continue;
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size === 0 || st.size > 65536) continue;
+    let st;
+    try {
+      st = fs.lstatSync(filePath);
+    } catch {
+      continue;
+    }
+    // Never follow symlinks (prevents exfiltration of sensitive files outside the repo)
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > 65536) continue;
 
     const text = fs.readFileSync(filePath, 'utf8');
     if (text.includes('\u0000')) continue; // skip binary files
@@ -194,7 +228,7 @@ export async function runGate(opts, fetchImpl = globalThis.fetch) {
 }
 
 function printHelp() {
-  console.log(`Dexmond Pre-Commit Security Gate v1.0.0
+  console.log(`Dexmond Pre-Commit Security Gate v${CLI_VERSION}
 
 Usage:
   dexmond-pre-commit [--gate secret|sql-rls|mcp|all] [--demo] [--json] <files...>

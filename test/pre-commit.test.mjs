@@ -92,7 +92,9 @@ async function runCli(args, env = {}) {
 }
 
 // 3. Ephemeral mock Dexmond API server for deterministic unit verification
+const observedUserAgents = [];
 const server = http.createServer((req, res) => {
+  observedUserAgents.push(req.headers['user-agent'] || '');
   let body = '';
   req.on('data', (c) => { body += c.toString('utf8'); });
   req.on('end', () => {
@@ -169,6 +171,40 @@ try {
   assert.equal(mcpRes.status, 1);
   const mcpJson = JSON.parse(mcpRes.stdout);
   assert.ok(mcpJson.findings.some((f) => f.ruleId === 'MCP-POISON-003'));
+
+  // Security hardening: verify explicit User-Agent header sent on API calls
+  assert.ok(observedUserAgents.length > 0, 'Expected mock server to observe requests');
+  assert.ok(
+    observedUserAgents.every((ua) => ua === 'dexmond-pre-commit/1.0.1'),
+    `Expected explicit User-Agent dexmond-pre-commit/1.0.1, got: ${observedUserAgents.join(', ')}`
+  );
+
+  // Security hardening: refuse non-HTTPS remote --api-base and embedded credentials (exit 2)
+  const httpRemote = await runCli(['--gate', 'secret', '--demo', '--api-base', 'http://evil.example.com', files.cleanJs]);
+  assert.equal(httpRemote.status, 2, 'Should refuse non-HTTPS remote --api-base');
+  assert.match(httpRemote.stderr, /Refusing non-HTTPS/i);
+
+  const httpEnv = await runCli(['--gate', 'secret', '--demo', files.cleanJs], { DEXMOND_API_BASE: 'http://evil.example.com' });
+  assert.equal(httpEnv.status, 2, 'Should refuse non-HTTPS DEXMOND_API_BASE env');
+
+  const credsBase = await runCli(['--gate', 'secret', '--demo', '--api-base', 'https://user:pass@dexmond.com', files.cleanJs]);
+  assert.equal(credsBase.status, 2, 'Should refuse embedded credentials in --api-base');
+
+  // Security hardening: refuse/skip symlinks via lstatSync (never follow symlinks)
+  const symlinkPath = path.join(tmpDir, 'link_to_leaked.js');
+  let symlinkCreated = false;
+  try {
+    fs.symlinkSync(files.leakedJs, symlinkPath);
+    symlinkCreated = true;
+  } catch {
+    // Windows without Developer Mode may disallow symlink creation
+  }
+  if (symlinkCreated) {
+    const symRes = await runCli(['--gate', 'secret', '--demo', '--api-base', mockBase, '--json', symlinkPath]);
+    assert.equal(symRes.status, 0, 'Symlink should be skipped rather than followed');
+    const symJson = JSON.parse(symRes.stdout);
+    assert.equal(symJson.files_scanned, 0, 'Symlink must not be scanned');
+  }
 
   // Optional live /api/demo.php verification when DEXMOND_LIVE_TEST=1
   if (process.env.DEXMOND_LIVE_TEST === '1') {
